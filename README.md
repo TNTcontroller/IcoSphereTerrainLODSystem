@@ -2,13 +2,13 @@
 
 
 
-![image-20260309092712265](D:\programming\unity projects\IcoSphereTerrainLODSystem\README.assets\image-20260309092712265.png)
+![image-20260309092712265](.\README.assets\image-20260309092712265.png)
 
 
 
 在合适设置下无地形接缝
 
-![image-20260309092940075](D:\programming\unity projects\IcoSphereTerrainLODSystem\README.assets\image-20260309092940075.png)
+![image-20260309092940075](.\README.assets\image-20260309092940075.png)
 
 包含视锥裁剪与Hi-z遮挡裁剪
 
