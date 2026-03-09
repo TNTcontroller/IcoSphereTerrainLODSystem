@@ -1,0 +1,26 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1045 &1
+EditorBuildSettings:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Scenes:
+  - enabled: 0
+    path: Assets/Scenes/SampleScene.unity
+    guid: 99c9720ab356a0642a771bea13969a05
+  - enabled: 1
+    path: Assets/Scenes/BootStrapScene.unity
+    guid: 36fd9afa2c5d910498341ec1a99034cc
+  - enabled: 1
+    path: Assets/Scenes/StartLoadingScene.unity
+    guid: 9843079c9f6af2644ba9286de5b9f41b
+  - enabled: 1
+    path: Assets/Scenes/LoadingScene.unity
+    guid: 97bfd1e03353b364087cb82090577843
+  - enabled: 1
+    path: Assets/Scenes/UIScene.unity
+    guid: 32c49d67ed400a943a40d85a04692e3f
+  - enabled: 1
+    path: Assets/Scenes/PlanetTerrainLODShowScene.unity
+    guid: b8d2fa3d47d81b64badfcd6863503a85
+  m_configObjects: {}

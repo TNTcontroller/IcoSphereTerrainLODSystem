@@ -1,0 +1,53 @@
+// Each #kernel tells which function to compile; you can have many kernels
+#pragma kernel CSMain
+#define IN_GROUP_NUM_X 512
+#define IN_GROUP_NUM_Y 1
+#define IN_GROUP_NUM_Z 1
+
+#include "../Includes/FractalNoise.cginc"
+#include "../Includes/Math.cginc"
+
+StructuredBuffer<float3> vertices; //输入单位球上的顶点位置
+RWStructuredBuffer<float> heights;
+uint numVertices;
+
+// 大陆设置:
+float oceanDepthMultiplier;
+float oceanFloorDepth;
+float oceanFloorSmoothing;
+float mountainBlend;
+
+float4 noiseParams_continents[3];
+float4 noiseParams_mask[3];
+float4 noiseParams_mountains[3];
+float4 params;
+
+
+[numthreads(IN_GROUP_NUM_X, IN_GROUP_NUM_Y, IN_GROUP_NUM_Z)]
+void CSMain (uint3 idxyz : SV_DispatchThreadID)
+{
+    // Result[id.xy] = float4(id.x & id.y, (id.x & 15)/15.0, (id.y & 15)/15.0, 0.0);
+    uint id = idxyz.x + idxyz.y * IN_GROUP_NUM_X + idxyz.z * IN_GROUP_NUM_X * IN_GROUP_NUM_Y;
+    if (id >= numVertices) {
+        return;
+    }
+    float3 pos = vertices[id];
+    
+    float continentShape = simpleNoise(pos, noiseParams_continents);
+    continentShape = smoothMax(continentShape, -oceanFloorDepth, oceanFloorSmoothing);
+
+    //当 continentShape 小于 0 时，说明是海洋区域，需要乘以一个系数来增加深度
+    if (continentShape < 0) {
+        continentShape *= 1 + oceanDepthMultiplier;
+    }
+
+    float ridgeNoise = smoothedRidgidNoise(pos, noiseParams_mountains);
+
+    float mask = Blend(0, mountainBlend, simpleNoise(pos, noiseParams_mask));
+	// Calculate final height
+	float finalHeight = 1 + continentShape * 0.01 + ridgeNoise * 0.01 * mask;
+	//finalHeight = 1 + Blend(0, params.x, simpleNoise(pos, noiseParams_mask)) * 0.05;
+
+	// Set terrain data
+	heights[id] = finalHeight;
+}

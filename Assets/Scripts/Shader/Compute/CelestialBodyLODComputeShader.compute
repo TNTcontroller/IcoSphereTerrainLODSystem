@@ -1,0 +1,650 @@
+#pragma kernel CalculateNormal
+#pragma kernel CalculateBoundingSphere
+#pragma kernel TraverseQuadTree
+#pragma kernel BuildPatches
+
+#pragma multi_compile_local __ _REVERSE_Z
+
+#include "../Includes/CommonInput.hlsl"
+
+#define ICO_FACE_COUNT 20
+
+//------------------元参数-------------------
+uniform int _BoundRedundancy;//包围盒在高度方向留出冗余空间，应对MinMaxHeightTexture的精度不足
+uniform float4 _NodeEvaluationC;//节点评价系数。x为距离系数
+uniform int _LodLayerThreshold; //在这个层级以上无论如何一定会分割，这个数字一定<=_MaxLOD
+uniform int _MaxLOD; //最大的lod层级
+uniform float _Lod0PatchSize; //lod0时patch的一条边的边长（近似）
+uniform int _N_lod0_map;
+//元参数结束
+
+cbuffer patchOrganizingRelated
+{
+    uniform int _PatchCountInOneTree;
+    uniform int _PatchCountAllTree;
+    
+    uniform int _PatchCountBelowLinesSum[FACET_PATCH_COUNT_SIZE_DIFFERENT_LOD]; //索引公式：patch_y * (MaxLOD + 1) + lod
+}
+// uniform uint _PatchCountInLayer[MAX_LOD_LIMIT+1];
+// uniform int _PatchCountBelowLayersSum[MAX_LOD_LIMIT+1];
+StructuredBuffer<uint> _PatchCountBelowLayersSum;
+
+uniform float _NormalScale;
+
+// uniform float _Radius;
+
+//------------------参数---------------------
+cbuffer CameraUniforms
+{
+    
+}
+uniform float4 _CamPosOS; //相机位置，在对象空间下的表示
+uniform float4 _CameraFrustumPlanes[6];//相机视锥体平面，在对象空间下的表示
+uniform int _PassLOD;//表示TraverseQuadTree kernel
+
+//用于参考的buffer,在cpu里预计算出来
+StructuredBuffer<float3> _PositionBuffer; //用于评价函数使用的高度buffer
+RWStructuredBuffer<float4> _RWBoundingSphereBuffer; //记录了每个可能的patch的根据高度的最大值和最小值计算出来的中心位置和半径,(x,y,z,r)
+StructuredBuffer<float4> _BoundingSphereBuffer;
+RWStructuredBuffer<float3> _NormalBuffer; //记录了每个可能的patch的法线
+StructuredBuffer<float3> _UnitSpherePositionsBuffer;
+
+ConsumeStructuredBuffer<PatchPreprocess> _ConsumeNodeList;
+AppendStructuredBuffer<PatchPreprocess> _AppendNodeList;
+AppendStructuredBuffer<PatchPreprocess> _AppendFinalNodeList;
+AppendStructuredBuffer<PatchPreprocess> _LOD0PatchList;
+StructuredBuffer<PatchPreprocess> _FinalNodeList;
+AppendStructuredBuffer<RenderPatch> _CulledPatchList;
+
+
+// hiz-culling相关-------
+uniform float _HizDepthBias;
+uniform float4x4 _ObjectToWorld;
+//****以下这些参数全由HizMapPass全局设置得到***//
+Texture2D<float4> _HizMap;
+uniform float4 _HizMapSize;
+uniform float4x4 _HizCameraMatrixVP;
+uniform float3 _HizCameraPositionWS;
+// hiz-culling结束-------
+
+
+
+//--------------------不常使用的kernel，通常只在地形改变时需要使用的核心-----------------
+
+//更新normalBuffer
+//更新包围球
+[numthreads(16,16,1)]
+void CalculateNormal(uint3 idxyz : SV_DispatchThreadID)
+{
+    uint n_map_facet = _N_lod0_map<<_MaxLOD;
+    //根据idxyz获取当前的treeId,u,w
+    uint u=idxyz.x;
+    uint w=idxyz.y;
+    if (u>n_map_facet || w>n_map_facet || u+w>n_map_facet)
+    {//截断不需要的
+        return;
+    }
+    uint v=n_map_facet-u-w;
+    uint treeId=idxyz.z;
+    
+    //根据周围6个顶点的方向做3个叉乘（确保得到的法线朝球外），然后把得到的三个法线平均
+    uint2 u_positive,v_positive,w_positive,u_negative,v_negative,w_negative;
+    
+    if(v==0){
+        u_positive=uint2(u,w);
+    }else{
+        u_positive=uint2(u+1,w);
+    }
+    if(w==0){
+        v_positive=uint2(u,w);
+    }else{
+        v_positive=uint2(u+1,w-1);
+    }
+    if(v==0){
+        w_positive=uint2(u,w);
+    }else{
+        w_positive=uint2(u,w+1);
+    }
+    if(u==0){
+        u_negative=uint2(u,w);
+    }else{
+        u_negative=uint2(u-1,w);
+    }
+    if(u==0){
+        v_negative=uint2(u,w);
+    }else{
+        v_negative=uint2(u-1,w+1);
+    }
+    if(w==0){
+        w_negative=uint2(u,w);
+    }else{
+        w_negative=uint2(u,w-1);
+    }
+    
+    float3 normal;
+    uint size = n_map_facet+1;
+    float3 vecU=normalize(_PositionBuffer[treeId*size*size+u_positive.y*size+u_positive.x]
+        -_PositionBuffer[treeId*size*size+u_negative.y*size+u_negative.x]);
+    float3 vecV=normalize(_PositionBuffer[treeId*size*size+v_positive.y*size+v_positive.x]
+        -_PositionBuffer[treeId*size*size+v_negative.y*size+v_negative.x]);
+    float3 vecW=normalize(_PositionBuffer[treeId*size*size+w_positive.y*size+w_positive.x]
+        -_PositionBuffer[treeId*size*size+w_negative.y*size+w_negative.x]);
+    //当位于20面体facet的一个顶点上时，有一个向量会为0，特殊考虑
+    if(u==n_map_facet){//位于点U
+        normal=normalize(cross(vecU,vecV));
+    }else if(v==n_map_facet){
+        normal=normalize(cross(vecW,vecU));
+    }else if(w==n_map_facet){
+        normal=normalize(cross(vecW,vecV));
+    }else{
+        float3 normal0 = cross(vecU, vecV);
+        float3 normal1 = cross(vecW, vecU);
+        float3 normal2 = cross(vecW, vecV);
+        normal=normalize(normal0+normal1+normal2);
+    }
+    
+    //对normal进行偏移，可以调正地形的视觉看起来的倾斜程度
+    float3 unitSphereNormal=_UnitSpherePositionsBuffer[treeId * size * size + w * size + u];
+    
+    float dotUnitNandNormal = dot(normal,unitSphereNormal);
+    float3 scaledNormal = (_NormalScale/dotUnitNandNormal) * normal + (1-_NormalScale) * unitSphereNormal;
+    float3 normalizedScaledNormal = normalize(scaledNormal);
+    
+    _NormalBuffer[treeId * size * size + w * size + u] = normalizedScaledNormal;
+    // _NormalBuffer[treeId * size * size + w * size + u] = unitSphereNormal;
+}
+
+//这个kernel处理的BoundingSphere各个lod层级的Bounding数量都不一样，因此，只采用x一个维度来计算
+[numthreads(256,1,1)]
+void CalculateBoundingSphere(uint3 idxyz : SV_DispatchThreadID)
+{
+    uint index = idxyz.x;
+    //根据index计算出当前指向的patch对应的treeId、lod层级
+    //然后可以得到：主顶点位置、isTopVertexUp，
+    //然后遍历该patch所有顶点找到中心点，然后找到最远的点，得到boundingSphere半径
+    //截断超出的
+    if (index >= _PatchCountAllTree)
+    {
+        return;
+    }
+    
+    uint lodLayer=0, facet_patch_index=0;
+    uint treeId = index / (uint)_PatchCountInOneTree;
+    uint temp = index % (uint)_PatchCountInOneTree;
+    [loop]
+    for (uint lod = 0; lod <= (uint)_MaxLOD; lod++)
+    {
+        uint currentLODPatchCount;
+        //通过查表得到currentLODPatchCount
+        // currentLODPatchCount = _PatchCountInLayer[lod];
+        //直接计算currentLODPatchCount
+        currentLODPatchCount = 1<<(_MaxLOD-lod);
+        currentLODPatchCount = currentLODPatchCount * currentLODPatchCount;
+        if (temp >= currentLODPatchCount)
+        {
+            temp -= currentLODPatchCount;
+        }else
+        {
+            lodLayer=lod;
+            facet_patch_index = temp;
+            break;
+        }
+    }
+    uint y_max = ((uint)1)<<(_MaxLOD-lodLayer);
+    uint temp2 = facet_patch_index;
+    uint patch_y=0,patch_x=0;
+    [loop]
+    for (int y=0; y<y_max; y++)
+    {
+        if (temp2 >= (y_max-y)*2-1 )
+        {
+            temp2 -= (y_max-y)*2-1;
+        }else
+        {
+            patch_x = temp2;
+            patch_y = y;
+            break;
+        }
+    }
+    
+    uint2 mainVertexUW;
+    bool isTopVertexUp;
+    uint onePatchStep = _N_lod0_map<<lodLayer;
+    if (patch_x%2 == 0)
+    {//方向朝上的三角形patch
+        mainVertexUW = uint2((patch_x/2)*onePatchStep,patch_y*onePatchStep);
+        isTopVertexUp = true;
+    }else
+    {//方向朝下的三角形patch
+        mainVertexUW = uint2((patch_x/2+1)*onePatchStep,(patch_y+1)*onePatchStep);
+        isTopVertexUp = false;
+    }
+    
+    //常规uw遍历采样点
+    int n_map_facet = _N_lod0_map << _MaxLOD;
+    //---------------------------------计算平均值---------------
+    //使用递推式计算平均值，避免数值爆炸---------------
+    float3 PositionAvg=0,formerAvg=0;
+    int vertK=1;
+    [loop]
+    for (int w_rel = 0; w_rel <= _N_lod0_map; w_rel++)
+    {
+        [loop]
+        for (int u_rel=0; u_rel <= _N_lod0_map - w_rel; u_rel++)
+        {
+            int u_abs,w_abs;
+            int scale_lod = ((uint)1)<<lodLayer;
+            //得到绝对UW坐标
+            if (isTopVertexUp)
+            {
+                u_abs = u_rel * scale_lod + mainVertexUW.x;
+                w_abs = w_rel * scale_lod + mainVertexUW.y;
+            }else
+            {
+                u_abs = -u_rel * scale_lod + mainVertexUW.x;
+                w_abs = -w_rel * scale_lod + mainVertexUW.y;
+            }
+    
+            float3 pos = _PositionBuffer[treeId*(n_map_facet+1)*(n_map_facet+1)+w_abs*(n_map_facet+1)+u_abs];
+            if (vertK==1)
+            {
+                PositionAvg = pos;
+                formerAvg = pos;
+            }else
+            {
+                PositionAvg = formerAvg + (pos - formerAvg)/vertK;
+                formerAvg = PositionAvg;
+            }
+    
+            vertK++;
+        }
+    }
+    //递推法结束---------------
+    //使用传统的所有数加起来除以数量的方法计算平均值---------------
+    // float3 PositionAvg=0;
+    // int vertK=0;
+    // [loop]
+    // for (int w_rel = 0; w_rel <= _N_lod0_map; w_rel++)
+    // {
+    //     [loop]
+    //     for (int u_rel=0; u_rel <= _N_lod0_map - w_rel; u_rel++)
+    //     {
+    //         int u_abs,w_abs;
+    //         int scale_lod = 1<<lodLayer;
+    //         //得到绝对UW坐标
+    //         if (isTopVertexUp)
+    //         {
+    //             u_abs = u_rel * scale_lod + mainVertexUW.x;
+    //             w_abs = w_rel * scale_lod + mainVertexUW.y;
+    //         }else
+    //         {
+    //             u_abs = -u_rel * scale_lod + mainVertexUW.x;
+    //             w_abs = -w_rel * scale_lod + mainVertexUW.y;
+    //         }
+    
+    //         float3 pos = _PositionBuffer[treeId*(n_map_facet+1)*(n_map_facet+1)+w_abs*(n_map_facet+1)+u_abs];
+    //         PositionAvg += pos;
+    //         vertK++;
+    //     }
+    // }
+    // PositionAvg /= vertK;
+    //传统法结束---------------
+    //---------------------------------计算平均值结束---------------
+
+    
+    float maxDis=0;
+    [loop]
+    for (int w_rel = 0; w_rel <= _N_lod0_map; w_rel++)
+    {
+        [loop]
+        for (int u_rel=0; u_rel <= _N_lod0_map - w_rel; u_rel++)
+        {
+            int u_abs,w_abs;
+            int scale_lod = 1<<lodLayer;
+            //得到绝对UW坐标
+            if (isTopVertexUp)
+            {
+                u_abs = u_rel * scale_lod + mainVertexUW.x;
+                w_abs = w_rel * scale_lod + mainVertexUW.y;
+            }else
+            {
+                u_abs = -u_rel * scale_lod + mainVertexUW.x;
+                w_abs = -w_rel * scale_lod + mainVertexUW.y;
+            }
+    
+            float3 pos = _PositionBuffer[treeId*(n_map_facet+1)*(n_map_facet+1)+w_abs*(n_map_facet+1)+u_abs];
+    
+            maxDis = max(maxDis,distance(pos, PositionAvg));
+        }
+    }
+    _RWBoundingSphereBuffer[index] = float4(PositionAvg, maxDis);
+}
+
+
+// // 计算lod0的gameObject使用的网格的顶点数组kernel
+// [numthreads(16,1,1)]
+// void CalculateMeshVertex(uint3 id : SV_DispatchThreadID)
+// {
+//     
+// }
+
+
+
+//--------------------每帧都要使用的核心-----------------
+// float GetNodeSize(int lodLevel)
+// {
+//     return _Lod0PatchSize * (1<<lodLevel);//边长：lod1是lod0的2倍、lod2是4倍、……
+// }
+
+
+uint GetBoundSphereBufferIndex(PatchPreprocess patch)
+{
+    //根据patch._PatchPos、patch._IsTopVertexUp,patch._LODLayer推导出：
+    //patch_y,patch_x，进而推导出：
+    //facet_patch_index，
+    //最后有了treeId、lodLayer、facet_patch_index，就可以得到_BoundingSphereBuffer的index
+    uint patchPos_x,patchPos_y;
+    uint n_currentLod_map = uint(_N_lod0_map)<<patch._LODLayer;
+    if (patch._IsTopVertexUp)
+    {
+        patchPos_y = patch._PatchPos.y/n_currentLod_map;
+        patchPos_x = patch._PatchPos.x/(n_currentLod_map)*2;
+    }else
+    {
+        patchPos_y = (patch._PatchPos.y)/(n_currentLod_map)-1;
+        patchPos_x = (patch._PatchPos.x/(n_currentLod_map))*2-1;
+    }
+    
+    uint currLod_ASidePatchCount;uint belowLinesSum=0;
+    //-----循环计算法belowLinesSum---------
+    currLod_ASidePatchCount = 1<<(uint(_MaxLOD)-patch._LODLayer);
+    [loop]
+    for (int i=0;i<patchPos_y;i++)
+    {
+        belowLinesSum+=2*currLod_ASidePatchCount-1-i*2;                
+    }
+    //-----循环计算法belowLinesSum结束---------
+
+
+    //-------查表计算法算belowLinesSum----------
+    // // uint belowLinesSum = patchPos_y > 0
+    // //                          ? uint(_PatchCountBelowLinesSum[(patchPos_y - 1) * (_MaxLOD + 1) + patch._LODLayer])
+    // //                          : (uint)0;
+    // belowLinesSum = uint(_PatchCountBelowLinesSum[(patchPos_y) * (_MaxLOD + 1) + patch._LODLayer]);
+    // belowLinesSum = _PatchCountBelowLinesSum[1];
+    // // belowLinesSum=patchPos_y;
+    //-------查表计算法算belowLinesSum结束----------
+
+    
+    uint facet_patch_index = belowLinesSum + patchPos_x;
+    uint belowLayersSum;
+    // for (int lod=0;lod<patch._LODLayer-1;lod++)
+    // {
+    //     belowLayersSum += _PatchCountInLayer[lod];
+    // }
+    // belowLayersSum = patch._LODLayer>0?_PatchCountBelowLayersSum[patch._LODLayer-1]:0;
+    belowLayersSum = _PatchCountBelowLayersSum[patch._LODLayer];
+    uint index = patch._treeId * _PatchCountInOneTree + belowLayersSum + facet_patch_index;
+    // index=patch._treeId>19?1:0;
+    return index;
+}
+
+bool Evaluate(uint lodLayer, float4 boundSphere)
+{
+    // if (patch._LODLayer>_MaxLOD-_LodLayerThreshold)
+    // {
+    //     return true;
+    // }
+    // float dis = distance(_CamPosOS, positionOS);
+    // float size = GetNodeSize(lodLevel);
+    
+    float3 center = boundSphere.xyz;
+    float radius = boundSphere.w;
+    float dis = distance(_CamPosOS, center);
+    float size = 2 * radius;
+    float f = dis/(size * _NodeEvaluationC.x);//暂时先考虑距离
+    // float f = dis;
+    // if(lodLayer>_MaxLOD-_LodLayerThreshold || f<1)
+    // {
+    //     return true;
+    // }else
+    // {
+    //     return false;        
+    // }
+    return lodLayer>_MaxLOD-_LodLayerThreshold || f<1;
+}
+
+//用于四叉树分割的
+[numthreads(1,1,1)]
+void TraverseQuadTree (uint3 idxyz : SV_DispatchThreadID/*, uint3 groupThreadId : SV_GroupThreadID*/)
+{
+    /*if (groupThreadId.x > 0) return;*/
+    uint n_map_facet = uint(_N_lod0_map)<<uint(_MaxLOD);
+    //从ConsumeNodeList中读取
+    PatchPreprocess patch = _ConsumeNodeList.Consume();
+
+    uint boundIndex = GetBoundSphereBufferIndex(patch);
+    float4 boundSphere= _BoundingSphereBuffer[boundIndex];
+    float dummy = boundSphere.w+boundSphere.x;
+    bool judge = patch._LODLayer>0 && Evaluate(patch._LODLayer, boundSphere/*float4(0,0,0,1)*/);
+    int childTriN = n_map_facet >> (_MaxLOD-(int)(patch._LODLayer)+1);
+    int temp = patch._IsTopVertexUp==1?childTriN:(-childTriN);
+    
+    if (judge)
+    {//_PassLOD大于0且评价函数为真，则分割
+        PatchPreprocess child0, child1, child2, child3;
+        child0._treeId=patch._treeId;
+        child0._LODLayer=patch._LODLayer-1;
+        child0._IsTopVertexUp=patch._IsTopVertexUp;
+        // child0._PatchPos=patch._PatchPos + uint2(temp,0);
+        child0._PatchPos.x=patch._PatchPos.x+(uint)temp;
+        child0._PatchPos.y=patch._PatchPos.y;
+    
+        child1._treeId=patch._treeId;
+        child1._LODLayer=patch._LODLayer-1;
+        child1._IsTopVertexUp=patch._IsTopVertexUp;
+        child1._PatchPos=patch._PatchPos;
+    
+        child2._treeId=patch._treeId;
+        child2._LODLayer=patch._LODLayer-1;
+        child2._IsTopVertexUp=patch._IsTopVertexUp;
+        // child2._PatchPos=patch._PatchPos+uint2(0, temp);
+        child2._PatchPos.x=patch._PatchPos.x;
+        child2._PatchPos.y=patch._PatchPos.y+(uint)temp;
+    
+        child3._treeId=patch._treeId;
+        child3._LODLayer=patch._LODLayer-1; 
+        child3._IsTopVertexUp=patch._IsTopVertexUp==1?0:1;
+        // child3._PatchPos=patch._PatchPos+uint2(temp,temp);
+        child3._PatchPos.x=patch._PatchPos.x+(uint)temp;
+        child3._PatchPos.y=patch._PatchPos.y+(uint)temp;
+        
+        _AppendNodeList.Append(child0);
+        _AppendNodeList.Append(child1);
+        _AppendNodeList.Append(child2);
+        _AppendNodeList.Append(child3);
+    }else if (patch._LODLayer==0)
+    {
+        _LOD0PatchList.Append(patch);
+    }else
+    {//不继续分割
+        _AppendFinalNodeList.Append(patch);
+    }
+    // if (patch._LODLayer==0)//分割到lod0
+    // {//如果lod层级为0，把这个patch 追加到一个buffer中，留待cpu那边通过gameObject的方式显示出来
+    //     _LOD0PatchList.Append(patch);
+    // }
+    
+}
+
+bool IsBoundSphereOutSidePlane(float4 plane,float4 boundSphere)
+{
+    //计算球心到平面的距离,plane的法线朝向视锥外
+    float dist = dot(boundSphere.xyz, plane.xyz) + plane.w;//不需要除以一根号下A方+B方+C方，unity返回视锥平面的api保证平面法向量为单位向量
+    if (dist < -boundSphere.w - _BoundRedundancy) {//小于0，在平面法线朝向的那面的反面，也就是视锥外
+        return true;
+    }
+    return false;
+}
+
+bool FrustumCull(float4 planes[6], float4 boundSphere)
+{//如果 boundSphere 在任意一个平面的负半空间完全外侧 → 则它在视锥外
+    return IsBoundSphereOutSidePlane(planes[0], boundSphere) ||
+        IsBoundSphereOutSidePlane(planes[1], boundSphere) ||
+        IsBoundSphereOutSidePlane(planes[2], boundSphere) ||
+        IsBoundSphereOutSidePlane(planes[3], boundSphere) ||
+        IsBoundSphereOutSidePlane(planes[4], boundSphere) ||
+        IsBoundSphereOutSidePlane(planes[5], boundSphere);
+}
+
+
+//将世界坐标转为uv+depth
+float3 TransformWorldToUVD(float3 positionWS)
+{
+    float4 positionHS = mul(_HizCameraMatrixVP, float4(positionWS, 1.0));
+    float3 uvd = positionHS.xyz / positionHS.w;
+    uvd.xy = (uvd.xy + 1) * 0.5;
+    //点可能跑到摄像机背后去，深度会变成负数，需要特殊处理一下
+    // if(uvd.z < 0){
+    //     #if _REVERSE_Z
+    //     uvd.z = 1;
+    //     #else
+    //     uvd.z = 0;
+    //     #endif
+    // }
+    #if _REVERSE_Z
+    if (uvd.z>1)
+    {
+        uvd.z = 1;
+    }
+    #else
+    if(uvd.z < 0)
+    {
+        uvd.z = 0;
+    }
+    #endif
+    
+    return uvd;
+}
+
+SamplerState _point_clamp_sampler;
+
+Bounds GetBoundsUVD(Bounds boundsWS){
+
+    Bounds boundsUVD;
+
+    float3 boundsMin = boundsWS.minPosition;
+    float3 boundsMax = boundsWS.maxPosition;
+
+    float3 p0 = TransformWorldToUVD(boundsMin);
+    float3 p1 = TransformWorldToUVD(boundsMax);
+    float3 p2 = TransformWorldToUVD(float3(boundsMin.x,boundsMin.y,boundsMax.z));
+    float3 p3 = TransformWorldToUVD(float3(boundsMin.x,boundsMax.y,boundsMin.z));
+    float3 p4 = TransformWorldToUVD(float3(boundsMin.x,boundsMax.y,boundsMax.z));
+    float3 p5 = TransformWorldToUVD(float3(boundsMax.x,boundsMin.y,boundsMax.z));
+    float3 p6 = TransformWorldToUVD(float3(boundsMax.x,boundsMax.y,boundsMin.z));
+    float3 p7 = TransformWorldToUVD(float3(boundsMax.x,boundsMin.y,boundsMin.z));
+
+    float3 min1 = min(min(p0,p1),min(p2,p3));
+    float3 min2 = min(min(p4,p5),min(p6,p7));
+    boundsUVD.minPosition = min(min1,min2);
+
+    float3 max1 = max(max(p0,p1),max(p2,p3));
+    float3 max2 = max(max(p4,p5),max(p6,p7));
+    boundsUVD.maxPosition = max(max1,max2);
+    return boundsUVD;
+}
+
+uint GetHizMip(Bounds boundsUVD){
+    float3 minP = boundsUVD.minPosition;
+    float3 maxP = boundsUVD.maxPosition;
+    float2 size = (maxP.xy - minP.xy) * _HizMapSize.x;
+    uint2 mip2 = ceil(log2(size));
+    uint mip = clamp(max(mip2.x,mip2.y),1,_HizMapSize.z - 1);
+    return mip;
+}
+
+
+float SampleHiz(float2 uv,float mip,float mipTexSize){
+    uint2 coord = floor(uv * mipTexSize);
+    coord = min(coord,round(mipTexSize)-1);
+    return _HizMap.mips[mip][coord].r; 
+}
+
+//Hiz Cull
+bool HizOcclusionCull(float4 boundSphere)
+{
+    Bounds bounds;
+    float3 boundSphereCenterWS = mul(_ObjectToWorld, float4(boundSphere.xyz, 1)).xyz;
+    // float3 boundSphereCenterWS = boundSphere.xyz;
+    bounds.minPosition = boundSphereCenterWS - float3(boundSphere.w,boundSphere.w,boundSphere.w);
+    bounds.maxPosition = boundSphereCenterWS + float3(boundSphere.w,boundSphere.w,boundSphere.w);
+    //让bound沿着摄像机的方向前进一段距离，防止一些物体由于深度误差被错误裁剪
+    bounds.minPosition -= normalize(bounds.minPosition - _HizCameraPositionWS) * _HizDepthBias;
+    bounds.maxPosition -= normalize(bounds.maxPosition - _HizCameraPositionWS ) * _HizDepthBias;
+
+    Bounds boundsUVD = GetBoundsUVD(bounds);
+
+    uint mip = GetHizMip(boundsUVD);
+
+    float3 minP = boundsUVD.minPosition;
+    float3 maxP = boundsUVD.maxPosition;
+    
+    ///不知道为啥,SampleLevel的mip参数不起效果
+    float d1 = _HizMap.SampleLevel(_point_clamp_sampler,minP.xy,mip).r;
+    float d2 = _HizMap.SampleLevel(_point_clamp_sampler,maxP.xy,mip).r;
+    float d3 = _HizMap.SampleLevel(_point_clamp_sampler,float2(minP.x,maxP.y),mip).r;
+    float d4 = _HizMap.SampleLevel(_point_clamp_sampler,float2(maxP.x,minP.y),mip).r;
+    
+    // float mipTexSize = round(_HizMapSize.x / pow(2,mip));
+    // float d1 = SampleHiz(minP.xy,mip,mipTexSize); 
+    // float d2 = SampleHiz(maxP.xy,mip,mipTexSize); 
+    // float d3 = SampleHiz(float2(minP.x,maxP.y),mip,mipTexSize);
+    // float d4 = SampleHiz(float2(maxP.x,minP.y),mip,mipTexSize);
+    
+
+    #if _REVERSE_Z
+    float depth = maxP.z;
+    return d1 > depth && d2 > depth && d3 > depth && d4 > depth;
+    #else
+    float depth = minP.z; //包围盒的深度
+    // float depth = min(minP.z,maxP.z);
+    return d1 < depth && d2 < depth && d3 < depth && d4 < depth; //场景深度比包围盒深度更小，也就是场景深度更靠近摄像机，则要裁剪
+    #endif
+    // return d1 > depth && d2 > depth && d3 > depth && d4 > depth;
+}
+
+//用于生成最终material使用的Renderpatch数组的核心
+[numthreads(1,1,1)]
+void BuildPatches (uint3 idxyz : SV_DispatchThreadID)
+{
+    uint index = idxyz.x;
+    PatchPreprocess patch = _FinalNodeList[index];
+    //对得到的Patch进行裁剪
+    uint boundIndex = GetBoundSphereBufferIndex(patch);
+    float4 boundSphere=_BoundingSphereBuffer[boundIndex];
+    //视锥裁剪
+    if (FrustumCull(_CameraFrustumPlanes, boundSphere))
+    {
+        return;
+    }
+    //hiz_cull
+    if (HizOcclusionCull(boundSphere))
+    {
+        return;
+    }
+    
+    //手动裁剪调试用
+    // if (patch._IsTopVertexUp==1)
+    // {
+    //     return;
+    // }
+    
+    //生成最终使用的RenderPatch
+    RenderPatch renderPatch;
+    renderPatch._LODLayer=patch._LODLayer;
+    renderPatch._IsTopVertexUp=patch._IsTopVertexUp;
+    renderPatch._PatchPos=patch._PatchPos;
+    renderPatch._treeId=patch._treeId;
+    _CulledPatchList.Append(renderPatch);
+}

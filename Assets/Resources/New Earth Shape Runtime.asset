@@ -1,0 +1,50 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 68d9dca70bcd7f74695049f2ac2b3724, type: 3}
+  m_Name: New Earth Shape Runtime
+  m_EditorClassIdentifier: 
+  randomize: 0
+  seed: 0
+  shaderType: 0
+  heightMapCompute: {fileID: 0}
+  oceanDepthMultiplier: 5
+  oceanFloorDepth: 1.5
+  oceanFloorSmoothing: 0.5
+  mountainBlend: 1.2
+  continentNoise:
+    numLayers: 4
+    lacunarity: 2
+    persistence: 0.5
+    scale: 1
+    elevation: 1
+    verticalShift: 0
+    offset: {x: 0, y: 0, z: 0}
+  maskNoise:
+    numLayers: 4
+    lacunarity: 2
+    persistence: 0.5
+    scale: 1
+    elevation: 1
+    verticalShift: 0
+    offset: {x: 0, y: 0, z: 0}
+  ridgeNoise:
+    numLayers: 5
+    lacunarity: 2
+    persistence: 0.5
+    scale: 1
+    power: 2
+    elevation: 1
+    gain: 1
+    verticalShift: 0
+    peakSmoothing: 0
+    offset: {x: 0, y: 0, z: 0}
+  testParams: {x: 0, y: 0, z: 0, w: 0}

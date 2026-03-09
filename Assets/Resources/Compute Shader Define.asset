@@ -1,0 +1,17 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a31ec45ccf1bffd4e8cad8b49ac008c1, type: 3}
+  m_Name: Compute Shader Define
+  m_EditorClassIdentifier: 
+  EarthLikeCS: {fileID: 7200000, guid: 4e039b020fcee164bb26258971699f24, type: 3}
+  MoonLikeCS: {fileID: 7200000, guid: 7218511a696743d4ea9179195e00b867, type: 3}
+  LODComputeShader: {fileID: 7200000, guid: 241c0a05362614f4b962ddfec194295a, type: 3}
