@@ -1,3 +1,19 @@
+/*
+ * 文件名：EarthShapeRuntime.cs
+ * 功能：计算类似地球表面的地形起伏
+ * 
+ * 参考来源：
+ * 原作者：Sebastian Lague
+ * 仓库地址：https://github.com/SebLague/Solar-System/tree/Episode_02
+ * 协议类型：MIT License
+ * 复用范围：给computeShader传递参数
+ * 本地修改：部分参数放到payload中，方便存储
+ * 
+ * 本文件遵循MIT协议，保留原作者版权声明，特此标注。
+ * 作者（TNTcompiler）：15221714108@163.com
+ * 日期：2026-03-09
+ */
+
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;

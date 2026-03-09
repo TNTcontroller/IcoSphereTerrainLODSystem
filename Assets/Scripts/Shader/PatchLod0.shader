@@ -1,3 +1,19 @@
+/*
+ * 文件名：PatchLod0.shader
+ * 功能：计算类似地球的行星表面着色
+ * 
+ * 参考来源：
+ * 原作者：Sebastian Lague
+ * 仓库地址：https://github.com/SebLague/Solar-System/tree/Episode_02
+ * 协议类型：MIT License
+ * 本地修改：复用着色逻辑
+ * 
+ * 本文件遵循MIT协议，保留原作者版权声明，特此标注。
+ * 作者（TNTcompiler）：15221714108@163.com
+ * 日期：2026-03-09
+ */
+
+
 Shader "Awaken/PatchLod0"
 {
     Properties

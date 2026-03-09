@@ -14,8 +14,12 @@
 
 
 
-部分代码来自：
+## 致谢
+
+本项目四叉树LOD地形的相关逻辑参考了以下开源仓库：
 
 https://github.com/wlgys8/GPUDrivenTerrainLearn
 
-https://github.com/SebLague/Solar-System/tree/Episode_02
+本项目星球高度生成、星球着色、后处理效果的相关逻辑参考了
+
+https://github.com/SebLague/Solar-System/tree/Episode_02（MIT协议)
