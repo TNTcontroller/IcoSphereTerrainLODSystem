@@ -1,16 +1,24 @@
 # 一个基于正二十面体球面网格的三角形四叉树星球 LOD 地形系统
 
+**unity版本：2022.3.55 f1c1**
+
 
 
 ![image-20260309092712265](.\README_Pictures\image-20260309092712265.png)
 
 
 
-在合适设置下无地形接缝
+近处也就是lod0层级的mesh使用gameObject的meshRenderer，远处使用GPU Instancing。
 
 ![image-20260309092940075](.\README_Pictures\image-20260309092940075.png)
 
 包含视锥裁剪与Hi-z遮挡裁剪
+
+![Awaken_Mono_ECS_Minimum - SolarSystemGenerateTestScene - Windows, Mac, Linux - Unity 2022.3.55f1c1_ _DX11_ 2026-03-08 08-52-52](./README_Pictures/Awaken_Mono_ECS_Minimum - SolarSystemGenerateTestScene - Windows, Mac, Linux - Unity 2022.3.55f1c1_ _DX11_ 2026-03-08 08-52-52.gif)
+
+# 专栏文章
+
+https://juejin.cn/column/7614331029457944611
 
 
 
