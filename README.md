@@ -16,6 +16,10 @@
 
 ![Awaken_Mono_ECS_Minimum - SolarSystemGenerateTestScene - Windows, Mac, Linux - Unity 2022.3.55f1c1_ _DX11_ 2026-03-08 08-52-52](./README_Pictures/Awaken_Mono_ECS_Minimum - SolarSystemGenerateTestScene - Windows, Mac, Linux - Unity 2022.3.55f1c1_ _DX11_ 2026-03-08 08-52-52.gif)
 
+# 百度网盘视频展示
+
+https://pan.baidu.com/s/1h4aobDtJ8l0Y8Sk0-5XEoQ?pwd=eis1
+
 # 专栏文章
 
 https://juejin.cn/column/7614331029457944611
